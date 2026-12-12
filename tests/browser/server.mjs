@@ -3,6 +3,7 @@ import { createServer } from "node:http";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 
+const port = Number(process.env.NAMOID_TEST_PORT ?? 4173);
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const sdkPath = path.join(root, "packages/js/dist/index.js");
 
@@ -33,7 +34,7 @@ const bridge = `<!doctype html>
 </script>`;
 
 createServer((request, response) => {
-  const url = new URL(request.url ?? "/", "http://127.0.0.1:4173");
+  const url = new URL(request.url ?? "/", `http://127.0.0.1:${port}`);
   if (url.pathname === "/healthz") {
     response.writeHead(200, { "content-type": "text/plain" });
     response.end("ok");
@@ -54,4 +55,4 @@ createServer((request, response) => {
     "cross-origin-opener-policy": "same-origin-allow-popups",
   });
   response.end(body);
-}).listen(4173, "127.0.0.1");
+}).listen(port, "127.0.0.1");

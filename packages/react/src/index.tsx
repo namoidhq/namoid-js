@@ -3,6 +3,7 @@
 import {
   createNamoIDClient,
   NamoIDError,
+  type LogoutUrlOptions,
   type NamoIDAuthConfig,
   type NamoIDClient,
   type NamoIDClientOptions,
@@ -27,16 +28,25 @@ import {
   useState,
 } from "react";
 
-export type NamoIDProviderProps = NamoIDClientOptions & { children: ReactNode };
+export type NamoIDProviderProps = NamoIDClientOptions & {
+  children: ReactNode;
+  /** Default registered callback for SignInButton and SignUpButton. */
+  redirectUri?: string;
+};
 
 const NamoIDContext = createContext<NamoIDClient | null>(null);
+const RedirectUriContext = createContext<string | undefined>(undefined);
 
-export function NamoIDProvider({ children, clientId, fetcher }: NamoIDProviderProps) {
+export function NamoIDProvider({ children, clientId, fetcher, redirectUri }: NamoIDProviderProps) {
   const client = useMemo(
     () => createNamoIDClient({ clientId, fetcher }),
     [clientId, fetcher],
   );
-  return <NamoIDContext.Provider value={client}>{children}</NamoIDContext.Provider>;
+  return (
+    <NamoIDContext.Provider value={client}>
+      <RedirectUriContext.Provider value={redirectUri}>{children}</RedirectUriContext.Provider>
+    </NamoIDContext.Provider>
+  );
 }
 
 export function useNamoID(): NamoIDClient {
@@ -84,34 +94,162 @@ export type HostedAuthButtonProps = {
   disabled?: boolean;
 };
 
-export function HostedAuthButton({
-  redirectUri,
-  prompt,
-  children,
-  className,
-  style,
-  disabled,
-}: HostedAuthButtonProps) {
-  const client = useNamoID();
-  const [starting, setStarting] = useState(false);
-  const start = async () => {
-    setStarting(true);
+type ActionProps = Pick<HostedAuthButtonProps, "children" | "className" | "style" | "disabled"> & {
+  onError?: (error: Error) => void;
+};
+
+function ActionButton({
+  action, children, className, style, disabled, onError, busyLabel,
+}: ActionProps & { action: () => void | Promise<void>; busyLabel?: ReactNode }) {
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const run = async () => {
+    setBusy(true);
+    setFailed(false);
     try {
-      await startHostedAuthRedirect(client, { redirectUri, prompt });
+      await action();
+    } catch (value) {
+      if (onError) onError(value instanceof Error ? value : new Error("Action failed"));
+      else setFailed(true);
     } finally {
-      setStarting(false);
+      setBusy(false);
     }
   };
   return (
-    <button
-      type="button"
-      className={className}
-      style={{ ...styles.button, ...style }}
-      disabled={disabled || starting || !redirectUri}
-      onClick={() => void start()}
+    <>
+      <button
+        type="button"
+        className={className}
+        style={{ ...styles.button, ...style }}
+        disabled={disabled || busy}
+        aria-busy={busy}
+        onClick={() => void run()}
+      >
+        {busy && busyLabel != null ? busyLabel : children}
+      </button>
+      {failed && <span role="alert">Could not complete the request. Please try again.</span>}
+    </>
+  );
+}
+
+export type SignInButtonProps = ActionProps & {
+  redirectUri?: string;
+  prompt?: "login";
+};
+
+function RedirectButton({
+  signup, redirectUri, prompt, children, ...props
+}: SignInButtonProps & { signup: boolean }) {
+  const client = useNamoID();
+  const defaultUri = useContext(RedirectUriContext);
+  const callback = redirectUri ?? defaultUri;
+  if (!callback) {
+    throw new Error("Set redirectUri on NamoIDProvider or the authentication button");
+  }
+  return (
+    <ActionButton
+      {...props}
+      action={() => startHostedAuthRedirect(client, { redirectUri: callback, prompt }, signup)}
     >
-      {children ?? (starting ? "Opening sign-in…" : "Sign in")}
-    </button>
+      {children ?? (signup ? "Sign up" : "Log in")}
+    </ActionButton>
+  );
+}
+
+export function SignInButton(props: SignInButtonProps) {
+  return <RedirectButton {...props} signup={false} />;
+}
+
+// Only navigate to enabled hosted pages on this application's issuer.
+function hostedPage(config: NamoIDAuthConfig, page: "account" | "waitlist"): string | null {
+  const href = config.hosted_auth_pages?.[page];
+  if (!href) return null;
+  try {
+    const url = new URL(href);
+    if (url.origin !== new URL(config.issuer).origin || url.username || url.password) return null;
+    const local = url.hostname === "localhost" || url.hostname.endsWith(".localhost");
+    if (url.protocol !== "https:" && !(local && url.protocol === "http:")) return null;
+    return url.href;
+  } catch {
+    return null;
+  }
+}
+
+function useCurrentConfig() {
+  const client = useNamoID();
+  const { config, loading, error } = useAuthConfig();
+  return !loading && !error && config?.client_id === client.clientId ? config : null;
+}
+
+export type SignUpButtonProps = SignInButtonProps & { waitlistLabel?: ReactNode };
+
+/** Offer registration only when advertised. The issuer enforces eligibility. */
+export function SignUpButton({ waitlistLabel, ...props }: SignUpButtonProps) {
+  const config = useCurrentConfig();
+  if (!config) return null;
+  if (config.waitlist_enabled) {
+    const url = hostedPage(config, "waitlist");
+    if (!url) return null;
+    return (
+      <ActionButton {...props} action={() => window.location.assign(url)}>
+        {waitlistLabel ?? "Join waitlist"}
+      </ActionButton>
+    );
+  }
+  const eligible = config.access_mode === "open" || config.access_mode === "domain_allowlist";
+  if (!eligible || !config.hosted_auth_pages?.sign_up) return null;
+  return <RedirectButton {...props} signup />;
+}
+
+export type UserButtonProps = ActionProps;
+
+/** Render in authenticated navigation. The hosted account page requires a hosted session. */
+export function UserButton({ children, ...props }: UserButtonProps) {
+  const config = useCurrentConfig();
+  const url = config && hostedPage(config, "account");
+  if (!url) return null;
+  return (
+    <ActionButton {...props} action={() => window.location.assign(url)}>
+      {children ?? "Manage account"}
+    </ActionButton>
+  );
+}
+
+export type SignOutButtonProps = ActionProps & {
+  /** End the application's session before attempting hosted logout. */
+  onSignOut: () => void | Promise<void>;
+} & (LogoutUrlOptions | { idTokenHint?: never; postLogoutRedirectUri?: never; state?: never });
+
+export function SignOutButton({
+  onSignOut, idTokenHint, postLogoutRedirectUri, state, children, ...props
+}: SignOutButtonProps) {
+  const client = useNamoID();
+  const logout = async () => {
+    await onSignOut();
+    if (idTokenHint) {
+      const url = await client.hostedAuth.getLogoutUrl({ idTokenHint, postLogoutRedirectUri, state });
+      window.location.replace(url);
+    }
+  };
+  return (
+    <ActionButton {...props} action={logout}>
+      {children ?? "Log out"}
+    </ActionButton>
+  );
+}
+
+export function HostedAuthButton({ children, redirectUri, disabled, ...props }: HostedAuthButtonProps) {
+  const client = useNamoID();
+  const { prompt, ...appearance } = props;
+  return (
+    <ActionButton
+      {...appearance}
+      busyLabel={children == null ? "Opening sign-in…" : undefined}
+      disabled={disabled || !redirectUri}
+      action={() => startHostedAuthRedirect(client, { redirectUri, prompt })}
+    >
+      {children ?? "Sign in"}
+    </ActionButton>
   );
 }
 
@@ -1137,6 +1275,8 @@ export type CompletedHostedAuth = {
   idTokenClaims: ValidatedIDToken;
 };
 
+const REDIRECT_MAX_AGE_MS = 10 * 60 * 1000;
+
 export async function completeHostedAuthRedirect(
   client: NamoIDClient,
   callbackUrl: string = window.location.href,
@@ -1149,19 +1289,31 @@ export async function completeHostedAuthRedirect(
       code: "missing_oidc_transaction",
     });
   }
+  // Claim the transaction before any asynchronous work. A second callback must
+  // never exchange the same code or clear a newer attempt on completion.
+  sessionStorage.removeItem(storageKey);
   const transaction = JSON.parse(raw) as OIDCTransaction;
-  const returnedState = url.searchParams.get("state");
-  if (!returnedState || transaction.state !== returnedState) {
+  const query = url.searchParams;
+  if (!transaction?.state || transaction.state !== query.get("state")) {
     throw new NamoIDError("Authorization state mismatch", { code: "invalid_oidc_state" });
   }
-  const authError = url.searchParams.get("error");
-  if (authError) {
-    sessionStorage.removeItem(storageKey);
-    throw new NamoIDError(url.searchParams.get("error_description") ?? authError, {
-      code: authError,
-    });
+  const age = Date.now() - transaction.createdAt;
+  if (!Number.isFinite(transaction.createdAt) || age < 0 || age > REDIRECT_MAX_AGE_MS) {
+    throw new NamoIDError("Authorization transaction expired", { code: "expired_oidc_transaction" });
   }
-  const code = url.searchParams.get("code");
+  const expected = new URL(transaction.redirectUri);
+  if (
+    !transaction.codeVerifier || !transaction.nonce ||
+    url.origin !== expected.origin || url.pathname !== expected.pathname ||
+    ["state", "code", "iss", "error"].some((key) => query.getAll(key).length > 1)
+  ) {
+    throw new NamoIDError("Invalid authorization callback", { code: "invalid_oidc_callback" });
+  }
+  if (query.has("error")) {
+    const authError = query.get("error") || "authorization_failed";
+    throw new NamoIDError(query.get("error_description") ?? authError, { code: authError });
+  }
+  const code = query.get("code");
   if (!code) {
     throw new NamoIDError("Authorization code is missing", {
       code: "missing_authorization_code",
@@ -1169,16 +1321,14 @@ export async function completeHostedAuthRedirect(
   }
   const discovery = await client.auth.getDiscovery();
   if (
-    discovery.authorization_response_iss_parameter_supported &&
-    url.searchParams.get("iss") !== discovery.issuer
+    (discovery.authorization_response_iss_parameter_supported || query.has("iss")) &&
+    query.get("iss") !== discovery.issuer
   ) {
     throw new NamoIDError("Authorization response issuer mismatch", {
       code: "issuer_mismatch",
     });
   }
-  const completed = await completeAuthorizationCode(client, transaction, code);
-  sessionStorage.removeItem(storageKey);
-  return completed;
+  return completeAuthorizationCode(client, transaction, code);
 }
 
 export async function completeHostedAuthPopup(
@@ -1238,8 +1388,9 @@ async function startHostedAuthRedirect(
     | "identityProvider"
     | "authenticationMethod"
   >,
+  signup = false,
 ): Promise<void> {
-  const started = await client.hostedAuth.start(options);
+  const started = await (signup ? client.hostedAuth.signup(options) : client.hostedAuth.start(options));
   sessionStorage.setItem(
     transactionStorageKey(client.clientId),
     JSON.stringify(started.transaction),

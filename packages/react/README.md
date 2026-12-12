@@ -6,26 +6,80 @@ React helpers for **NamoID Hosted Auth** using OpenID Connect Authorization Code
 npm i @namoidhq/react @namoidhq/js
 ```
 
-```tsx
-import { NamoIDProvider, SignIn } from "@namoidhq/react";
+## Log in and Sign up
 
-export function App() {
+These four buttons are new in this workspace. For React SDK 4.0.0, use the
+[published quickstart](https://docs.namoid.in/quickstarts/react).
+
+Set the exact registered callback on the provider or override it on either
+entry button. The app owns the session and chooses which controls to render.
+
+```tsx
+import {
+  NamoIDProvider, SignInButton, SignUpButton, SignOutButton, UserButton,
+} from "@namoidhq/react";
+
+export function AcmeHeader({ signedIn, clearSession }: {
+  signedIn: boolean;
+  clearSession: () => Promise<void>;
+}) {
   return (
-    <NamoIDProvider clientId="namoid_client_test_...">
-      <SignIn redirectUri="https://your-app.com/auth/callback" />
+    <NamoIDProvider clientId="YOUR_TEST_CLIENT_ID"
+      redirectUri="https://app.example.com/auth/callback">
+      <nav>
+        {signedIn ? <>
+          <UserButton />
+          <SignOutButton onSignOut={clearSession} />
+        </> : <>
+          <SignInButton />
+          <SignUpButton />
+        </>}
+      </nav>
     </NamoIDProvider>
   );
 }
 ```
 
-Complete the callback with `completeHostedAuthRedirect`. It validates state, authorization-response issuer, the signed ID token, nonce, and the UserInfo subject before returning tokens and identity.
+- **Log in** starts the standard hosted redirect. **Sign up** requests the
+  signup screen for open or domain-restricted registration when enabled.
+  Add an eligibility note for domain restrictions.
+- **Join waitlist** replaces signup when the instance advertises a waitlist
+  and its link. Customize it with `waitlistLabel`. Invite-only, closed, missing
+  and unknown policies hide public signup. Provide invitation instructions in
+  the app when appropriate. The server enforces eligibility.
+- **Manage account** opens the hosted account page when available. It requires
+  a hosted session. The button does not determine whether the user is signed in.
+- **Log out** awaits `onSignOut` to clear the app session. For hosted logout
+  too, supply `idTokenHint` from memory and an exact registered
+  `postLogoutRedirectUri`. If local cleanup fails, the button stops before
+  navigation. Keep the app signed out if the hosted step fails.
+
+Use children for custom labels, `disabled` to disable an action and `onError`
+to handle action failures. Configuration-dependent controls remain hidden while
+loading or if configuration is unavailable. Use `useAuthConfig()` to display
+configuration errors. Do not put credentials in the UI or log callback URLs.
+
+## One callback for both actions
+
+Run this once in your browser callback route, outside repeated render effects.
+Use the same client ID as the provider. The helper consumes the pending
+transaction once, even on failure. It checks the ten-minute lifetime, callback
+origin and path, state, issuer when supplied or required, signed ID token,
+nonce and UserInfo subject.
 
 ```ts
-import { completeHostedAuthRedirect, useNamoID } from "@namoidhq/react";
+import { createNamoIDClient } from "@namoidhq/js";
+import { completeHostedAuthRedirect } from "@namoidhq/react";
 
-const result = await completeHostedAuthRedirect(namoid);
-console.log(result.identity.sub);
+const client = createNamoIDClient({ clientId: "YOUR_TEST_CLIENT_ID" });
+const result = await completeHostedAuthRedirect(client);
+// Use result.identity.sub within this issuer to load the Acme account.
 ```
+
+On failure, stay signed out and offer a fresh attempt. The existing `SignIn`
+and `HostedAuthButton` components still work for ordinary login.
+
+## Popup delivery
 
 For a popup presentation, register a same-origin callback bridge as described
 by `@namoidhq/js`, then use the popup button. It completes the same OIDC + PKCE
@@ -36,10 +90,10 @@ import { HostedAuthPopupButton } from "@namoidhq/react";
 
 <HostedAuthPopupButton
   redirectUri={`${window.location.origin}/auth/namoid/popup`}
-  onSuccess={({ identity }) => console.log(identity.sub)}
-  onError={(error) => console.error(error)}
+  onSuccess={({ identity }) => setUser(identity)}
+  onError={() => setNotice("Please try again.")}
 >
-  Sign in
+  Log in
 </HostedAuthPopupButton>
 ```
 
@@ -60,7 +114,7 @@ import { NamoIDSignIn } from "@namoidhq/react";
 
 <NamoIDSignIn
   redirectUri={`${window.location.origin}/auth/namoid/popup`}
-  onComplete={({ identity }) => console.log(identity.sub)}
+  onComplete={({ identity }) => setUser(identity)}
   appearance={{ accent: "#0d684f", radius: 16 }}
 />
 ```
@@ -71,7 +125,7 @@ button:
 ```tsx
 const [open, setOpen] = useState(false);
 
-<button onClick={() => setOpen(true)}>Sign in</button>
+<button onClick={() => setOpen(true)}>Log in</button>
 <NamoIDSignInModal
   open={open}
   onOpenChange={setOpen}
@@ -109,7 +163,7 @@ after the primary factor when environment policy requires it.
 ```tsx
 <NamoIDNativeEmailOtpSignIn
   redirectUri={`${window.location.origin}/auth/namoid/popup`}
-  onComplete={({ identity }) => console.log(identity.sub)}
+  onComplete={({ identity }) => setUser(identity)}
 />
 ```
 
@@ -118,7 +172,7 @@ For custom markup, use the headless hook:
 ```tsx
 const auth = useNamoIDNativeEmailOtp({
   redirectUri: `${window.location.origin}/auth/namoid/callback`,
-  onComplete: ({ identity }) => console.log(identity.sub),
+  onComplete: ({ identity }) => setUser(identity),
 });
 
 await auth.requestCode(email);

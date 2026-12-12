@@ -60,6 +60,8 @@ export type StoredTransaction = {
 
 export type NamoIDNextClient = {
   login: (options?: StartLoginOptions) => Promise<Response>;
+  /** Start the same cookie-bound transaction at the hosted registration screen. */
+  signup: (options?: StartLoginOptions) => Promise<Response>;
   callback: (request: Request, options?: CallbackOptions) => Promise<Response>;
   refresh: (refreshToken: string) => Promise<NamoIDTokenResponse>;
   logout: (options?: LogoutOptions) => Promise<Response>;
@@ -102,15 +104,8 @@ export function createNamoIDNextClient(options: NamoIDNextOptions): NamoIDNextCl
   const oidc = createNamoIDClient({ clientId: options.clientId, fetcher });
 
   const client: NamoIDNextClient = {
-    login: async (loginOptions = {}) => {
-      const { authorizationUrl, transaction } = await createTransaction(loginOptions);
-      const response = redirectResponse(authorizationUrl);
-      writeTransactionCookies(response.headers, cookiePrefix, transaction, {
-        secure: appBaseUrl.startsWith("https://"),
-        maxAge: transactionMaxAgeSeconds,
-      });
-      return response;
-    },
+    login: (options) => begin(options, oidc.hostedAuth.start),
+    signup: (options) => begin(options, oidc.hostedAuth.signup),
     callback: async (request, callbackOptions = {}) => {
       try {
         const url = new URL(request.url);
@@ -226,15 +221,31 @@ export function createNamoIDNextClient(options: NamoIDNextOptions): NamoIDNextCl
       }
       return redirectResponse(postLogoutRedirectUri);
     },
-    createTransaction,
+    createTransaction: (options) => createTransaction(options, oidc.hostedAuth.start),
     readTransaction,
     clearTransactionCookies,
   };
 
-  async function createTransaction(loginOptions: StartLoginOptions = {}) {
+  async function begin(
+    options: StartLoginOptions | undefined,
+    start: typeof oidc.hostedAuth.start,
+  ): Promise<Response> {
+    const { authorizationUrl, transaction } = await createTransaction(options, start);
+    const response = redirectResponse(authorizationUrl);
+    writeTransactionCookies(response.headers, cookiePrefix, transaction, {
+      secure: appBaseUrl.startsWith("https://"),
+      maxAge: transactionMaxAgeSeconds,
+    });
+    return response;
+  }
+
+  async function createTransaction(
+    loginOptions: StartLoginOptions = {},
+    start: typeof oidc.hostedAuth.start,
+  ) {
     const redirectUri =
       loginOptions.callbackUrl ?? absoluteUrl(appBaseUrl, callbackPath);
-    const started = await oidc.hostedAuth.start({
+    const started = await start({
       redirectUri,
       scopes: SESSION_SCOPES,
       prompt: loginOptions.prompt,

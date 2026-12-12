@@ -213,6 +213,8 @@ export type NamoIDClient = {
   };
   hostedAuth: {
     start: (options: StartAuthorizationOptions) => Promise<AuthorizationStart>;
+    /** Request registration within the same hosted flow. Access policy still applies. */
+    signup: (options: StartAuthorizationOptions) => Promise<AuthorizationStart>;
     getUrl: (options: AuthorizationUrlOptions) => Promise<string>;
     redirect: (options: AuthorizationUrlOptions) => Promise<void>;
     popup: (options: PopupAuthorizationOptions) => Promise<PopupAuthorizationResult>;
@@ -270,14 +272,20 @@ export function createNamoIDClient(options: NamoIDClientOptions): NamoIDClient {
         }
         return config;
       },
-    );
+    ).catch((error) => {
+      configPromise = null;
+      throw error;
+    });
     return configPromise;
   };
   const getDiscovery = async () => {
     if (!discoveryPromise) {
-      discoveryPromise = getConfig().then((config) =>
-        getOIDCDiscovery({ issuer: config.issuer, fetcher }),
-      );
+      discoveryPromise = getConfig()
+        .then((config) => getOIDCDiscovery({ issuer: config.issuer, fetcher }))
+        .catch((error) => {
+          discoveryPromise = null;
+          throw error;
+        });
     }
     return discoveryPromise;
   };
@@ -304,6 +312,11 @@ export function createNamoIDClient(options: NamoIDClientOptions): NamoIDClient {
     auth: { getConfig, getDiscovery },
     hostedAuth: {
       start: startAuthorization,
+      signup: (startOptions) =>
+        startAuthorization({
+          ...startOptions,
+          extraParams: { ...startOptions.extraParams, screen_hint: "signup" },
+        }),
       getUrl,
       redirect: async (urlOptions) => {
         if (typeof window === "undefined") {

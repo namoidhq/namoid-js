@@ -11,6 +11,22 @@ Identity SDKs.
 
 The JavaScript/TypeScript SDKs for [NamoID](https://namoid.in) Hosted Auth. The SDKs use OpenID Connect Authorization Code with PKCE while keeping discovery, state, nonce, token exchange, refresh, and logout mechanics behind framework-friendly APIs.
 
+## Acme's login and signup
+
+Give customers **Log in** and **Sign up** under your product name. NamoID hosts
+the verification steps. Google and other enabled providers are choices inside
+that experience. Both actions use one registered callback and the same session logic.
+
+| Platform | Log in | Sign up |
+| --- | --- | --- |
+| [JavaScript](./packages/js) | `client.hostedAuth.start({ redirectUri })` | `client.hostedAuth.signup({ redirectUri })` |
+| [Next.js](./packages/nextjs) | `client.login()` | `client.signup()` |
+| [React](./packages/react) | `<SignInButton />` | `<SignUpButton />` |
+
+These shortcuts are in this workspace. The published JS 3.2.0, Next.js 4.0.1
+and React 4.0.0 guides use the [existing integration](https://docs.namoid.in/getting-started).
+Release the updated core SDK before publishing either adapter.
+
 ## Packages
 
 | Package | npm | What it is |
@@ -40,6 +56,8 @@ pnpm install        # links the workspace packages
 pnpm build          # builds every package (tsc), in dependency order
 pnpm typecheck
 pnpm test
+pnpm exec playwright install chromium firefox webkit
+pnpm test:browser   # set NAMOID_TEST_PORT if localhost:4173 is in use
 ```
 
 `@namoidhq/react` and `@namoidhq/nextjs` depend on `@namoidhq/js` via `workspace:^`, so changes to the core SDK are picked up locally with no republish.
