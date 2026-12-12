@@ -1,0 +1,26 @@
+{
+  "name": "@namoidhq/native-web",
+  "version": "0.1.0",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "import": "./index.mjs"
+    },
+    "./next": {
+      "types": "./next.d.ts",
+      "import": "./next.mjs"
+    },
+    "./twa-bridge": {
+      "types": "./twa-bridge.d.ts",
+      "import": "./twa-bridge.mjs"
+    }
+  },
+  "scripts": {
+    "test": "node --test test.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "types": "./index.d.ts"
+}
