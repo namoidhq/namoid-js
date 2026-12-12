@@ -7,7 +7,7 @@
   "packageManager": "pnpm@10.4.1",
   "scripts": {
     "build": "pnpm -r build",
-    "test": "pnpm build && node --test tests/*.test.mjs packages/react/tests/*.test.mjs",
+    "test": "pnpm build && node --test tests/*.test.mjs packages/react/tests/*.test.mjs packages/native-web/tests/*.test.mjs",
     "test:browser": "pnpm build && playwright test",
     "typecheck": "pnpm -r typecheck"
   },

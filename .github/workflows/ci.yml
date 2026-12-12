@@ -31,7 +31,7 @@ jobs:
         run: pnpm -r typecheck
 
       - name: Unit tests
-        run: node --test tests/*.test.mjs packages/react/tests/*.test.mjs
+        run: node --test tests/*.test.mjs packages/react/tests/*.test.mjs packages/native-web/tests/*.test.mjs
 
       - name: Install browser engines
         run: pnpm exec playwright install --with-deps chromium firefox webkit

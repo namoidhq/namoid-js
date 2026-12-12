@@ -63,3 +63,18 @@ packages/
 ## License
 
 [MIT](./LICENSE) © PolyMindsLabs Pvt. Ltd.
+
+## Native Android / TWA helpers — unreleased
+
+`packages/native-web` contains private development package `@namoidhq/native-web`:
+server-side PAR/BFF authorization, a Node-only Next.js adapter, API DPoP request
+verification, and an isolated browser TWA bridge export. See its README for the
+required JWT verifier, atomic transaction/replay stores and account-switch/session
+callbacks. Build/type checks and tests run with the rest of this workspace.
+
+This package is not published by the stable SDK release workflow. Native/TWA
+device and production qualification remain required. Android source lives in
+`namoidhq/namoid-android`; Python request-proof helpers live in `namoidhq/namoid-python`.
+
+Browser regressions can use `NAMOID_TEST_PORT=41873 pnpm test:browser` when the
+default local test port is already in use.

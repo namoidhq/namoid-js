@@ -34,6 +34,12 @@ importers:
         specifier: ^6.0.3
         version: 6.0.3
 
+  packages/native-web:
+    dependencies:
+      '@namoidhq/js':
+        specifier: workspace:^
+        version: link:../js
+
   packages/nextjs:
     dependencies:
       '@namoidhq/js':
@@ -75,11 +81,6 @@ packages:
 
   csstype@3.2.3:
     resolution: {integrity: sha512-z1HGKcYy2xA8AGQfwrn0PAy+PB7X/GSj3UVJW9qKyn43xWa+gl5nXmU4qqLMRzWVLFC8KusUX8T/0kCiOYpAIQ==}
-
-  fsevents@2.3.2:
-    resolution: {integrity: sha512-xiqMQR4xAeHTuB9uWm+fFRcIOgKBMiOBP+eXiyT7jsgVCq1bkVygt00oASowB7EdtpOHaaPgKt812P9ab+DDKA==}
-    engines: {node: ^8.16.0 || ^10.6.0 || >=11.0.0}
-    os: [darwin]
 
   jose@6.2.8:
     resolution: {integrity: sha512-Bsdjwm3Qsd/P0jR+BHDe3LytDfY7WBq2HmCCLIwuVRHMuEC9ae7/R474GIUdF1NgCyZjzVo/A9DOiOBtXq8ZoQ==}
@@ -123,9 +124,6 @@ snapshots:
 
   csstype@3.2.3: {}
 
-  fsevents@2.3.2:
-    optional: true
-
   jose@6.2.8: {}
 
   playwright-core@1.62.1: {}
@@ -133,8 +131,6 @@ snapshots:
   playwright@1.62.1:
     dependencies:
       playwright-core: 1.62.1
-    optionalDependencies:
-      fsevents: 2.3.2
 
   react-dom@19.2.7(react@19.2.7):
     dependencies:

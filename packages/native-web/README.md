@@ -1,6 +1,27 @@
-# Native-to-web BFF helpers
+# Native-to-web BFF helpers (unreleased development package)
 
-Unpublished ESM package. Node 20+. `createNativeWebClient` owns web state, nonce and
+This private workspace package lives in `namoid-js/packages/native-web`; it is not
+published to npm or included in the existing stable-package publisher. Node 20+.
+Use the workspace or a locally packed tarball for integration assessment only.
+Native/TWA production qualification remains pending.
+
+```bash
+pnpm install --frozen-lockfile
+pnpm build
+pnpm --filter @namoidhq/native-web typecheck
+pnpm --filter @namoidhq/native-web test
+pnpm --dir packages/native-web pack
+```
+
+The root and `/next` exports are Node/server-only; browser bundlers are denied those
+exports. Only `/twa-bridge` is browser code. Next.js handlers require Node runtime.
+Errors use the existing core SDK's `NamoIDError` with stable machine-readable codes.
+Supply your existing API access-JWT verifier to `authenticateDpopRequest`; an ID-token
+verifier alone is not API authentication. Use `@namoidhq/js` OIDC exchange and
+`@namoidhq/js/server` ID-token validation inside your BFF `exchangeAndValidate`
+callback, retaining its exact issuer, client audience and transaction nonce checks.
+
+ `createNativeWebClient` owns web state, nonce and
 PKCE, authenticates PAR with the confidential client, and stores the transaction on
 the server. Its `store` requires atomic `take` plus `get`/`put` with TTL; use protected
 shared storage, not a process-local Map in production. Never put verifier/tokens in URLs.
@@ -37,5 +58,12 @@ this helper. `consumeProof(key, ttlSeconds)` must atomically reserve a shared re
 key (`SET ... NX EX` in Redis). Passing unverified claims bypasses authentication.
 Offline verification observes revocation at access-token expiry.
 
-Run `node --test test.mjs`. No package has been published and real Chrome qualification
+Run `pnpm test` or this package's `test` script. No package has been published and real Chrome qualification
 remains a release gate.
+
+## Migration provenance
+
+Imported from `PolyMindsLabs/idp/sdks/web` at backend commit `ceefff29`, preserving
+SDK-only history `78fc41a4790f85c1e2b833ede4c0b45e42cbdb7d`. Source, declarations and
+tests are now owned here. Do not copy implementation files back into the backend.
+The backend interaction/PAR endpoints and acceptance tests remain in `idp`.

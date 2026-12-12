@@ -1,3 +1,5 @@
+import { NamoIDError } from '@namoidhq/js';
+const failure = code => new NamoIDError(code, { code });
 import { randomBytes } from 'node:crypto';
 import { createNativeWebClient } from './index.mjs';
 
@@ -9,12 +11,12 @@ const headers = { 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' 
 export function createNextNativeWebHandlers({ origin, bridgeScriptUrl = '/namoid/twa-bridge.mjs', readSession, exchangeAndValidate, establishSession, revokeGrant, ...options }) {
   const client = createNativeWebClient(options);
   function sameOrigin(request) {
-    if (request.headers.get('origin') !== origin) throw new Error('invalid_origin');
+    if (request.headers.get('origin') !== origin) throw failure('invalid_origin');
   }
   async function bootstrapGET(request) {
     const launchId = new URL(request.url).searchParams.get('launchId');
     if (!launchId || !/^[A-Za-z0-9_-]{43}$/.test(launchId)) return new Response('Invalid launch', { status: 400, headers });
-    if (new URL(bridgeScriptUrl, origin).origin !== origin) throw new Error('invalid_bridge_script');
+    if (new URL(bridgeScriptUrl, origin).origin !== origin) throw failure('invalid_bridge_script');
     const tx = await client.begin();
     const nonce = randomBytes(24).toString('base64');
     const html = `<!doctype html><meta charset="utf-8"><title>Completing sign in</title><p>Completing sign in…</p><script type="module" nonce="${nonce}">import {attachNativeBridge} from ${json(bridgeScriptUrl)};attachNativeBridge(${json({ nativeOrigin: origin, expectedLaunchId: launchId, requestUri: tx.requestUri, csrf: tx.csrf, continueUrl: '/namoid/native/continue' })});</script>`;
@@ -59,8 +61,8 @@ export function createNextNativeWebHandlers({ origin, bridgeScriptUrl = '/namoid
 /** Pilot BFF: call before serving each authenticated request. Cache-free by design. */
 export async function validateWebSession({ issuer, accessToken, expectedSubject, fetcher = fetch }) {
   const response = await fetcher(new URL('/v1/oauth/userinfo', issuer), { headers: { Authorization: `Bearer ${accessToken}` }, cache: 'no-store', redirect: 'error' });
-  if (!response.ok) throw new Error('session_inactive');
+  if (!response.ok) throw failure('session_inactive');
   const user = await response.json();
-  if (user.sub !== expectedSubject) throw new Error('session_subject_changed');
+  if (user.sub !== expectedSubject) throw failure('session_subject_changed');
   return user;
 }

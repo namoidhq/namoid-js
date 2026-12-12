@@ -1,8 +1,8 @@
 export interface Identity { iss: string; sub: string; [key: string]: unknown }
 export interface TransactionStore {
   put(key: string, value: Record<string, unknown>, ttlSeconds: number): Promise<unknown>;
-  get(key: string): Promise<Record<string, any> | undefined>;
-  take(key: string): Promise<Record<string, any> | undefined>;
+  get(key: string): Promise<Record<string, any> | undefined | null>;
+  take(key: string): Promise<Record<string, any> | undefined | null>;
 }
 export interface NativeWebOptions {
   issuer: string; clientId: string; clientSecret: string; callbackUrl: string;
