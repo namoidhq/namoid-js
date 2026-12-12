@@ -33,13 +33,39 @@ export const namoid = createNamoIDNextClient({
 
 The callback URL must exactly match the URL registered in the NamoID Console.
 
-## Login route
+## Log in and Sign up
+
+Render Acme's own actions. Show signup when the
+[registration policy](https://docs.namoid.in/guides/login-and-signup) permits it.
+Use ordinary links to avoid triggering authorization through prefetch.
+
+```tsx
+<nav>
+  <a href="/api/auth/login">Log in</a>
+  <a href="/api/auth/signup">Sign up</a>
+</nav>
+```
 
 ```ts
+// app/api/auth/login/route.ts
 import { namoid } from "@/lib/namoid";
 
+export const dynamic = "force-dynamic";
 export const GET = () => namoid.login();
 ```
+
+```ts
+// app/api/auth/signup/route.ts
+import { namoid } from "@/lib/namoid";
+
+export const dynamic = "force-dynamic";
+export const GET = () => namoid.signup();
+```
+
+This workspace adds `signup()`. On Next.js SDK 4.0.1, use
+`namoid.login({ extraParams: { screen_hint: "signup" } })`. Both methods accept
+the same options, including `returnTo` for a relative destination. The issuer
+can combine the screens or restrict registration. Use the same callback for both.
 
 ## Callback route
 
@@ -68,8 +94,14 @@ session.
 ## Refresh and logout
 
 ```ts
+// When renewing the session, persist the rotated response atomically.
 const rotated = await namoid.refresh(serverSession.refreshToken);
+```
 
+When logging out, invalidate the application session and use its last saved
+tokens to request revocation and hosted logout.
+
+```ts
 return namoid.logout({
   refreshToken: serverSession.refreshToken,
   idTokenHint: serverSession.idToken,

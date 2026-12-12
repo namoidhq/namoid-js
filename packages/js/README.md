@@ -6,49 +6,44 @@ Core JavaScript SDK for **NamoID Hosted Auth** using OpenID Connect Authorizatio
 npm i @namoidhq/js
 ```
 
-## Start hosted sign-in
+## Add Log in and Sign up
+
+Use these actions in Acme's navigation. This workspace adds `hostedAuth.signup`.
+On JS 3.2.0 use `hostedAuth.start({ redirectUri, extraParams: { screen_hint: "signup" } })`
+for the same request. [Registration policy](https://docs.namoid.in/guides/login-and-signup)
+determines which actions to show. The issuer always decides who may register.
 
 ```ts
 import { createNamoIDClient } from "@namoidhq/js";
 
-const namoid = createNamoIDClient({
-  clientId: "namoid_client_live_...",
-});
+const namoid = createNamoIDClient({ clientId: "YOUR_TEST_CLIENT_ID" });
+const redirectUri = "https://app.example.com/auth/callback";
 
-const started = await namoid.hostedAuth.start({
-  redirectUri: "https://your-app.com/auth/callback",
-});
-
-// Retain this one-time transaction until the callback. Do not store tokens here.
-sessionStorage.setItem("namoid_transaction", JSON.stringify(started.transaction));
-window.location.assign(started.authorizationUrl);
+export async function begin(action: "login" | "signup") {
+  const started = action === "signup"
+    ? await namoid.hostedAuth.signup({ redirectUri })
+    : await namoid.hostedAuth.start({ redirectUri });
+  sessionStorage.setItem("acme.auth.pending", JSON.stringify(started.transaction));
+  window.location.assign(started.authorizationUrl);
+}
 ```
 
-The Client ID resolves the correct issuer and Hosted Auth domain. The SDK then uses issuer discovery instead of hard-coded OAuth endpoints.
+Call `begin("login")` or `begin("signup")` on the corresponding click. Handle
+a failed start by offering a retry. Each call creates fresh state, nonce and an
+S256 PKCE verifier. The signup shortcut sets `screen_hint=signup`, overriding
+a conflicting hint in `extraParams`. The user may still see a combined screen.
 
 ## Complete a public-client callback
 
-```ts
-const transaction = JSON.parse(sessionStorage.getItem("namoid_transaction")!);
-const callback = new URL(window.location.href);
+Follow the [complete browser example](https://docs.namoid.in/quickstarts/javascript).
+Use the same transaction key on both sides. Consume the pending transaction
+once, validate state, age and issuer, reject errors, exchange the code with its
+original verifier, check the signed ID token and nonce, and match the UserInfo
+subject. Start an application session only after validation. Decide onboarding
+from your user records, never from the action that started the flow.
 
-if (callback.searchParams.get("state") !== transaction.state) {
-  throw new Error("Invalid authorization state");
-}
-
-const tokens = await namoid.hostedAuth.exchangeCode({
-  code: callback.searchParams.get("code")!,
-  redirectUri: transaction.redirectUri,
-  codeVerifier: transaction.codeVerifier,
-});
-
-const identity = await namoid.hostedAuth.userInfo(tokens.access_token);
-sessionStorage.removeItem("namoid_transaction");
-```
-
-For browser apps, prefer [`@namoidhq/react`](https://www.npmjs.com/package/@namoidhq/react), which validates state, response issuer, the signed ID token, nonce, and the UserInfo subject. Do not persist bearer or refresh tokens in `localStorage` or `sessionStorage`.
-
-For confidential Next.js apps, use [`@namoidhq/nextjs`](https://www.npmjs.com/package/@namoidhq/nextjs) so the Client Secret, PKCE verifier, callback validation, refresh token, and application session remain server-side.
+Keep tokens in memory in public browser clients. Use a confidential backend
+such as [Next.js](../nextjs) for durable sessions and refresh tokens.
 
 ## Hosted sign-in in a popup
 

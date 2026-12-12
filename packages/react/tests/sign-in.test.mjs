@@ -4,6 +4,11 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import {
   NamoIDProvider,
+  SignInButton,
+  SignUpButton,
+  UserButton,
+  SignOutButton,
+  HostedAuthButton,
   NamoIDNativeEmailOtpSignIn,
   NamoIDSignIn,
   NamoIDSignInModal,
@@ -18,6 +23,32 @@ const commonProps = {
 function insideProvider(child) {
   return createElement(NamoIDProvider, { clientId }, child);
 }
+
+test("navigation supports provider defaults and hides unconfirmed actions on the server", () => {
+  const markup = renderToStaticMarkup(
+    createElement(NamoIDProvider, { clientId, redirectUri: commonProps.redirectUri },
+      createElement(SignInButton),
+      createElement(SignUpButton),
+      createElement(UserButton),
+    ),
+  );
+  assert.match(markup, />Log in</);
+  assert.doesNotMatch(markup, /Sign up|Manage account|Join waitlist/);
+  assert.throws(() => renderToStaticMarkup(insideProvider(createElement(SignInButton))), /redirectUri/);
+});
+
+test("logout does not serialize the ID token and legacy sign-in still works", () => {
+  const markup = renderToStaticMarkup(
+    insideProvider(createElement(SignOutButton, { idTokenHint: "sample-id-token", onSignOut() {} })),
+  );
+  assert.match(markup, />Log out</);
+  assert.doesNotMatch(markup, /sample-id-token/);
+  const legacy = renderToStaticMarkup(
+    insideProvider(createElement(HostedAuthButton, { redirectUri: "" })),
+  );
+  assert.match(legacy, /disabled/);
+  assert.match(legacy, />Sign in</);
+});
 
 test("drop-in sign-in renders a safe loading state and NamoID trust mark", () => {
   const markup = renderToStaticMarkup(

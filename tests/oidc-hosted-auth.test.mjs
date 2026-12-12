@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { createHash } from "node:crypto";
 
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
 
@@ -126,6 +127,59 @@ test("browser client resolves discovery and builds Authorization Code + PKCE", a
   assert.equal(url.searchParams.get("code_challenge_method"), "S256");
   assert.equal(url.searchParams.has("completion_mode"), false);
   assert.ok(started.transaction.codeVerifier.length >= 43);
+});
+
+test("a new attempt retries failed metadata requests and reuses successful results", async () => {
+  const calls = new Map();
+  const client = createNamoIDClient({
+    clientId,
+    fetcher: async (request) => {
+      const url = new URL(request);
+      const count = (calls.get(url.pathname) ?? 0) + 1;
+      calls.set(url.pathname, count);
+      if (count === 1) return new Response(null, { status: 503 });
+      return metadataResponse(url);
+    },
+  });
+  await assert.rejects(client.hostedAuth.start({ redirectUri }));
+  await assert.rejects(client.hostedAuth.signup({ redirectUri }));
+  const result = await client.hostedAuth.signup({ redirectUri });
+  assert.equal(new URL(result.authorizationUrl).searchParams.get("screen_hint"), "signup");
+  await client.hostedAuth.start({ redirectUri });
+  assert.equal(calls.get("/v1/auth/config"), 2);
+  assert.equal(calls.get("/.well-known/openid-configuration"), 2);
+});
+
+test("login and signup share the callback and scopes, with fresh protected transactions", async () => {
+  const client = createNamoIDClient({
+    clientId,
+    fetcher: async (request) => metadataResponse(new URL(request)),
+  });
+  const extraParams = Object.freeze({ screen_hint: "other", state: "ignored", theme: "acme" });
+  const signup = await client.hostedAuth.signup({ redirectUri, extraParams });
+  const login = await client.hostedAuth.start({ redirectUri });
+  const legacy = await client.hostedAuth.start({ redirectUri, extraParams: { screen_hint: "signup" } });
+
+  for (const { authorizationUrl, transaction } of [login, signup, legacy]) {
+    const params = new URL(authorizationUrl).searchParams;
+    assert.equal(params.get("redirect_uri"), redirectUri);
+    assert.equal(params.get("scope"), "openid profile email");
+    assert.equal(params.get("state"), transaction.state);
+    assert.equal(params.get("nonce"), transaction.nonce);
+    assert.equal(params.get("code_challenge_method"), "S256");
+    assert.equal(params.get("code_challenge"),
+      createHash("sha256").update(transaction.codeVerifier).digest("base64url"));
+    assert.ok(!authorizationUrl.includes(transaction.codeVerifier));
+  }
+  for (const key of ["state", "nonce", "codeVerifier"]) {
+    assert.notEqual(login.transaction[key], signup.transaction[key]);
+  }
+  assert.equal(new URL(login.authorizationUrl).searchParams.has("screen_hint"), false);
+  assert.equal(new URL(legacy.authorizationUrl).searchParams.get("screen_hint"), "signup");
+  const params = new URL(signup.authorizationUrl).searchParams;
+  assert.deepEqual(params.getAll("screen_hint"), ["signup"]);
+  assert.equal(params.get("theme"), "acme");
+  assert.notEqual(params.get("state"), "ignored");
 });
 
 test("browser client hides the standard identity scopes behind safe defaults", async () => {
@@ -507,76 +561,98 @@ test("refresh, UserInfo, and revocation use discovered standard endpoints", asyn
   assert.equal(new URLSearchParams(seen[2].init.body).get("token"), "refresh");
 });
 
-test("Next.js callback validates state, issuer, signed ID token, nonce, and UserInfo", async () => {
-  const { privateKey, publicKey } = await generateKeyPair("RS256");
-  const publicJwk = await exportJWK(publicKey);
-  publicJwk.kid = "test-key";
-  const fetcher = async (request, init = {}) => {
-    const url = new URL(request);
-    const metadata = metadataResponse(url);
-    if (metadata) return metadata;
-    if (url.pathname === "/v1/oauth/jwks.json") {
-      return Response.json({ keys: [publicJwk] });
-    }
-    if (url.pathname === "/v1/oauth/userinfo") {
-      assert.equal(init.headers.authorization, "Bearer access");
-      return Response.json({ sub: "user-1", email: "user@example.com" });
-    }
-    throw new Error(`Unexpected request: ${url}`);
-  };
-  const client = createNamoIDNextClient({
-    clientId,
-    clientSecret,
-    appBaseUrl: "https://app.example.com",
-    fetcher: async (request, init = {}) => {
+for (const action of ["login", "signup"]) {
+  test(`Next.js ${action} uses the shared validated callback and protected cookies`, async () => {
+    const { privateKey, publicKey } = await generateKeyPair("RS256");
+    const publicJwk = await exportJWK(publicKey);
+    publicJwk.kid = "test-key";
+    const fetcher = async (request, init = {}) => {
       const url = new URL(request);
-      if (url.pathname === "/v1/oauth/token") {
-        const transactionNonce = currentTransaction.nonce;
-        const idToken = await new SignJWT({ nonce: transactionNonce })
-          .setProtectedHeader({ alg: "RS256", kid: "test-key" })
-          .setIssuer(issuer)
-          .setAudience(clientId)
-          .setSubject("user-1")
-          .setIssuedAt()
-          .setExpirationTime("5m")
-          .sign(privateKey);
-        return Response.json({
-          access_token: "access",
-          token_type: "Bearer",
-          expires_in: 300,
-          refresh_token: "refresh",
-          id_token: idToken,
-        });
+      const metadata = metadataResponse(url);
+      if (metadata) return metadata;
+      if (url.pathname === "/v1/oauth/jwks.json") {
+        return Response.json({ keys: [publicJwk] });
       }
-      return fetcher(request, init);
-    },
-  });
-  const { authorizationUrl, transaction: currentTransaction } =
-    await client.createTransaction({ returnTo: "/dashboard" });
-  assert.equal(new URL(authorizationUrl).pathname, "/oauth/authorize");
-  assert.equal(
-    new URL(authorizationUrl).searchParams.get("scope"),
-    "openid profile email offline_access",
-  );
+      if (url.pathname === "/v1/oauth/userinfo") {
+        assert.equal(init.headers.authorization, "Bearer access");
+        return Response.json({ sub: "user-1", email: "user@example.com" });
+      }
+      throw new Error(`Unexpected request: ${url}`);
+    };
+    const client = createNamoIDNextClient({
+      clientId,
+      clientSecret,
+      appBaseUrl: "https://app.example.com",
+      fetcher: async (request, init = {}) => {
+        const url = new URL(request);
+        if (url.pathname === "/v1/oauth/token") {
+          const transactionNonce = currentTransaction.nonce;
+          const idToken = await new SignJWT({ nonce: transactionNonce })
+            .setProtectedHeader({ alg: "RS256", kid: "test-key" })
+            .setIssuer(issuer)
+            .setAudience(clientId)
+            .setSubject("user-1")
+            .setIssuedAt()
+            .setExpirationTime("5m")
+            .sign(privateKey);
+          return Response.json({
+            access_token: "access",
+            token_type: "Bearer",
+            expires_in: 300,
+            refresh_token: "refresh",
+            id_token: idToken,
+          });
+        }
+        return fetcher(request, init);
+      },
+    });
+    const start = await client[action]({ returnTo: "/dashboard", extraParams: { theme: "acme" } });
+    assert.equal(start.status, 302);
+    const authorizationUrl = start.headers.get("location");
+    const params = new URL(authorizationUrl).searchParams;
+    assert.equal(params.get("screen_hint"), action === "signup" ? "signup" : null);
+    assert.equal(params.get("theme"), "acme");
+    assert.equal(params.get("redirect_uri"), redirectUri);
+    assert.equal(params.get("code_challenge_method"), "S256");
+    assert.ok(!authorizationUrl.includes(clientSecret));
+    const cookies = start.headers.getSetCookie();
+    for (const cookie of cookies) {
+      assert.match(cookie, /HttpOnly/);
+      assert.match(cookie, /Secure/);
+      assert.match(cookie, /SameSite=Lax/);
+    }
+    const cookie = cookies.map(value => value.split(";")[0]).join("; ");
+    const currentTransaction = client.readTransaction(new Request(redirectUri, { headers: { cookie } }));
+    assert.equal(currentTransaction.state, params.get("state"));
+    assert.equal(currentTransaction.nonce, params.get("nonce"));
+    assert.equal(currentTransaction.returnTo, "/dashboard");
+    assert.equal(params.get("code_challenge"),
+      createHash("sha256").update(currentTransaction.codeVerifier).digest("base64url"));
+    assert.equal(new URL(authorizationUrl).pathname, "/oauth/authorize");
+    assert.equal(
+      new URL(authorizationUrl).searchParams.get("scope"),
+      "openid profile email offline_access",
+    );
 
-  const request = new Request(
-    `${redirectUri}?code=code&state=${currentTransaction.state}&iss=${encodeURIComponent(issuer)}`,
-    { headers: { cookie: transactionCookie(currentTransaction) } },
-  );
-  let successContext;
-  const response = await client.callback(request, {
-    onSuccess: (context) => {
-      successContext = context;
-      return Response.redirect("https://app.example.com/dashboard");
-    },
-  });
+    const request = new Request(
+      `${redirectUri}?code=code&state=${currentTransaction.state}&iss=${encodeURIComponent(issuer)}`,
+      { headers: { cookie } },
+    );
+    let successContext;
+    const response = await client.callback(request, {
+      onSuccess: (context) => {
+        successContext = context;
+        return Response.redirect("https://app.example.com/dashboard");
+      },
+    });
 
-  assert.equal(response.status, 302);
-  assert.equal(response.headers.get("location"), "https://app.example.com/dashboard");
-  assert.equal(successContext.identity.email, "user@example.com");
-  assert.equal(successContext.idTokenClaims.sub, "user-1");
-  assert.match(response.headers.get("set-cookie"), /namoid_state=; Max-Age=0/);
-});
+    assert.equal(response.status, 302);
+    assert.equal(response.headers.get("location"), "https://app.example.com/dashboard");
+    assert.equal(successContext.identity.email, "user@example.com");
+    assert.equal(successContext.idTokenClaims.sub, "user-1");
+    assert.match(response.headers.get("set-cookie"), /namoid_state=; Max-Age=0/);
+  });
+}
 
 test("Next.js logout revokes the app grant and uses RP-initiated logout", async () => {
   let revoked = false;
